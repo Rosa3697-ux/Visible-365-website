@@ -1,0 +1,56 @@
+{
+  "version": "2026-12-17",
+  "currency": "USD",
+  "billing": "monthly",
+  "termsMonths": [
+    12,
+    6,
+    1
+  ],
+  "plans": [
+    {
+      "id": "foundation",
+      "legacyId": "Essential",
+      "name": "Foundation",
+      "monthlyCents": {
+        "1": 29900,
+        "6": 24900,
+        "12": 19900
+      },
+      "setupCents": 49900,
+      "initialPages": 5
+    },
+    {
+      "id": "growth",
+      "legacyId": "Growth",
+      "name": "Growth",
+      "monthlyCents": {
+        "1": 49900,
+        "6": 44900,
+        "12": 39900
+      },
+      "setupCents": 79900,
+      "initialPages": 10
+    },
+    {
+      "id": "authority",
+      "legacyId": "Signature",
+      "name": "Authority",
+      "monthlyCents": {
+        "1": 99900,
+        "6": 89900,
+        "12": 79900
+      },
+      "setupCents": 149900,
+      "initialPages": 20
+    }
+  ],
+  "appliesTo": "new agreements only",
+  "existingAgreements": "preserve contracted rates",
+  "exclusions": [
+    "domain registration",
+    "taxes",
+    "paid advertising",
+    "out-of-scope work"
+  ]
+}
