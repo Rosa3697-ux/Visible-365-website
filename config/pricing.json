@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-17",
+  "version": "2026-12-18",
   "currency": "USD",
   "billing": "monthly",
   "termsMonths": [
@@ -11,38 +11,77 @@
     {
       "id": "foundation",
       "legacyId": "Essential",
-      "name": "Foundation",
+      "name": "Essential",
+      "track": "new",
       "monthlyCents": {
-        "1": 29900,
-        "6": 24900,
-        "12": 19900
+        "1": 21900,
+        "6": 17900,
+        "12": 14900
       },
-      "setupCents": 49900,
+      "setupCents": 29900,
       "initialPages": 5
     },
     {
       "id": "growth",
       "legacyId": "Growth",
       "name": "Growth",
+      "track": "new",
       "monthlyCents": {
-        "1": 49900,
-        "6": 44900,
-        "12": 39900
+        "1": 44900,
+        "6": 39900,
+        "12": 34900
       },
-      "setupCents": 79900,
-      "initialPages": 10
+      "setupCents": 69900,
+      "initialPages": 12
     },
     {
       "id": "authority",
       "legacyId": "Signature",
-      "name": "Authority",
+      "name": "Signature",
+      "track": "new",
       "monthlyCents": {
-        "1": 99900,
-        "6": 89900,
-        "12": 79900
+        "1": 89900,
+        "6": 79900,
+        "12": 69900
       },
-      "setupCents": 149900,
-      "initialPages": 20
+      "setupCents": 119900,
+      "initialPages": 25
+    },
+    {
+      "id": "website-care",
+      "name": "Website Care",
+      "track": "existing",
+      "monthlyCents": {
+        "1": 14900,
+        "6": 11900,
+        "12": 9900
+      },
+      "setupCents": 14900,
+      "initialPages": null
+    },
+    {
+      "id": "visibility",
+      "name": "Visibility Growth",
+      "track": "existing",
+      "monthlyCents": {
+        "1": 39900,
+        "6": 34900,
+        "12": 29900
+      },
+      "setupCents": 39900,
+      "initialPages": null
+    },
+    {
+      "id": "visibility-authority",
+      "name": "Visibility Authority",
+      "track": "existing",
+      "monthlyCents": {
+        "1": 79900,
+        "6": 69900,
+        "12": 59900
+      },
+      "setupCents": 59900,
+      "initialPages": null
     }
   ],
   "appliesTo": "new agreements only",
@@ -51,6 +90,107 @@
     "domain registration",
     "taxes",
     "paid advertising",
-    "out-of-scope work"
+    "out-of-scope work",
+    "third-party hosting and licenses for existing websites",
+    "email subscriptions"
+  ],
+  "recurringAddOns": [
+    {
+      "name": "Google Business Profile",
+      "nameEs": "Perfil de Negocio de Google",
+      "monthlyCents": {
+        "1": 17900,
+        "6": 14900,
+        "12": 12900
+      },
+      "setup": "quote if needed"
+    },
+    {
+      "name": "Review management",
+      "nameEs": "Gestión de reseñas",
+      "monthlyCents": {
+        "1": 11900,
+        "6": 9900,
+        "12": 7900
+      },
+      "setup": "quote if needed"
+    },
+    {
+      "name": "Social media essentials",
+      "nameEs": "Redes sociales esenciales",
+      "monthlyCents": {
+        "1": 24900,
+        "6": 20900,
+        "12": 17900
+      },
+      "setup": "quote if needed"
+    },
+    {
+      "name": "Social media plus",
+      "nameEs": "Redes sociales plus",
+      "monthlyCents": {
+        "1": 44900,
+        "6": 39900,
+        "12": 34900
+      },
+      "setup": "quote if needed"
+    },
+    {
+      "name": "Additional service-area optimization",
+      "nameEs": "Optimización de zona adicional",
+      "monthlyCents": {
+        "1": 21900,
+        "6": 17900,
+        "12": 14900
+      },
+      "setup": "quote if needed"
+    }
+  ],
+  "oneTimeServices": [
+    {
+      "name": "SEO, AEO & GEO audit",
+      "nameEs": "Auditoría SEO, AEO y GEO",
+      "startingCents": 24900
+    },
+    {
+      "name": "Logo design",
+      "nameEs": "Diseño de logotipo",
+      "startingCents": 24900
+    },
+    {
+      "name": "Brand identity",
+      "nameEs": "Identidad de marca",
+      "startingCents": 59900
+    },
+    {
+      "name": "Business card design",
+      "nameEs": "Diseño de tarjeta",
+      "startingCents": 5900
+    },
+    {
+      "name": "Google Business Profile setup",
+      "nameEs": "Configuración de Perfil de Negocio de Google",
+      "startingCents": 19900
+    },
+    {
+      "name": "Search-optimized landing page",
+      "nameEs": "Página de destino optimizada",
+      "startingCents": 19900
+    },
+    {
+      "name": "Website migration",
+      "nameEs": "Migración de página web",
+      "startingCents": 19900
+    },
+    {
+      "name": "Bilingual upgrade",
+      "nameEs": "Versión bilingüe",
+      "startingCents": 29900
+    },
+    {
+      "name": "Business email setup",
+      "nameEs": "Configuración de correo empresarial",
+      "startingCents": 7900
+    }
   ]
 }
