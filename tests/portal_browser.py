@@ -28,7 +28,7 @@ class PortalTest(unittest.TestCase):
         page = browser.new_page(viewport={"width": 375, "height": 812})
         page.set_default_timeout(5000)
         page.on("pageerror", lambda error: print(error, flush=True))
-        state = {"account": None, "order": None, "project": None, "requests": [], "admin": False}
+        state = {"account": None, "order": None, "project": None, "requests": [], "activity": [], "admin": False}
         seen = []
 
         def provider(route):
@@ -83,7 +83,11 @@ class PortalTest(unittest.TestCase):
         page.locator('[name=confirm]').check()
         page.locator('button[value=submit]').click()
         page.get_by_text("Tu resumen está listo" if language=="es" else "Your brief is ready", exact=False).wait_for()
+        state["activity"] = [{"id":"fixture","category":"website","details":"Verified test update <script>","created_at":"2026-12-17T15:00:00Z"}]
         page.reload()
+        page.locator('[data-tab=activity]').click()
+        page.get_by_text("Verified test update <script>", exact=True).wait_for()
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         page.locator('[data-tab=intake]').first.click()
         self.assertEqual(state["account"]["intake_state"], "submitted")
         self.assertIn("token?grant_type=refresh_token", seen)
