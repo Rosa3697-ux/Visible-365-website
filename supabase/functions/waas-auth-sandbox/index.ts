@@ -1,4 +1,4 @@
-// Sandbox authentication + onboarding gateway. No billing or admin mutations.
+// Sandbox authentication, onboarding and MFA-protected project activity gateway. Billing remains disabled.
 const Intake = (function makeIntake(){
  const groups=[
  {title:["Business identity","Identidad del negocio"],desc:["Tell us how customers know your business.","Cuéntanos cómo conocen tu negocio."],fields:[["display_name","Business name to display","Nombre público del negocio",120,true],["service_area","Cities, states or routes served","Ciudades, estados o rutas que atiendes",300,true],["business_model","How do you serve customers?","¿Cómo atiendes a tus clientes?",["mobile","location","remote","mixed"],false],["audience","Your ideal customer","Tu cliente ideal",500,false]]},
@@ -55,18 +55,28 @@ Deno.serve(async req=>{
    const accounts=await db("waas_accounts?select=user_id,business_name,intake_state,language&order=created_at.desc,user_id&limit=100");
    return respond(200,{accounts});
   }
+  if(b.action==="admin_activity"){
+   if(!admin)return respond(403,{error:"Administrator MFA required"});
+   if(!validId(b.user_id)||!["setup","website","visibility","care","support"].includes(b.category))throw err(400,"Invalid activity");
+   const stage=b.stage||null;
+   if(stage!==null&&!["onboarding","design","review"].includes(stage))throw err(400,"Invalid stage");
+   const details=input(b.details,1500,1);
+   await db("rpc/waas_record_activity","POST",{p_user:b.user_id,p_actor:u.id,p_category:b.category,p_details:details,p_stage:stage});
+   return respond(200,{ok:true});
+  }
   if(b.action==="request"){
    if(!["content","photos","support","other"].includes(b.category))throw err(400,"Invalid category");
    await db("waas_requests","POST",{user_id:u.id,category:b.category,details:input(b.details,3000,1)});
    return respond(200,{ok:true});
   }
   if(b.action==="me"){
-   const [accounts,orders,projects,requests]=await Promise.all([
+   const [accounts,orders,projects,requests,activity]=await Promise.all([
      db("waas_accounts?"+own+"&select=business_name,language,industry,website,notes,created_at,intake_answers,intake_state,intake_revision,intake_brief,intake_submitted_at"),
      db("waas_orders?"+own+"&select=id,plan,stage,scope,terms_version,accepted_at"),
      db("waas_projects?"+own+"&select=stage,preview_url,live_url,updated_at"),
-     db("waas_requests?"+own+"&select=id,category,details,status,minutes,reply,created_at&order=created_at.desc&limit=50")]);
-   return respond(200,{account:accounts[0]||null,order:orders[0]||null,project:projects[0]||null,requests,admin,billing_enabled:false});
+     db("waas_requests?"+own+"&select=id,category,details,status,minutes,reply,created_at&order=created_at.desc&limit=50"),
+     db("waas_project_activity?"+own+"&select=id,category,details,created_at&order=created_at.desc,id.desc&limit=50")]);
+   return respond(200,{account:accounts[0]||null,order:orders[0]||null,project:projects[0]||null,requests,activity,admin,billing_enabled:false});
   }
   if(b.action==="signup"){
    if(!["en","es"].includes(b.language))throw err(400,"Invalid plan or language");
@@ -88,7 +98,7 @@ Deno.serve(async req=>{
    if(result.length!==1)throw err(409,"Account not found");
    return respond(200,{ok:true});
   }
-  // Billing, admin, private uploads, paid requests and approval remain disabled.
+  // Billing, other admin mutations, private uploads, paid requests and approval remain disabled.
   return respond(503,{error:"This feature is not enabled in the authentication sandbox"});
  }catch(e){const ex=e as {status?:number;message?:string};return respond(ex.status||500,{error:ex.status?ex.message:"Unexpected server error"})}
 });
