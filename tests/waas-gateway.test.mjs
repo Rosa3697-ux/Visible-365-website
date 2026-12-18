@@ -23,10 +23,16 @@ test('gateway scopes customer records to the verified identity and restricts the
  const customer=await handle(request({action:'me',user_id:other}));
  assert.equal(customer.status,200);
  assert.equal((await customer.json()).admin,false);
- assert.equal(paths.length,4);
+ assert.equal(paths.length,5);
  for(const [,filters] of paths)assert.equal(filters.get('user_id'),'eq.'+owner);
  assert.equal((await handle(request({action:'admin_list'}))).status,403);
  assert.equal((await handle(request({action:'admin_list'},'aal2'))).status,200);
  assert.equal((await handle(request({action:'request',user_id:other,category:'support',details:'Fictional inquiry'}))).status,200);
  assert.equal(JSON.parse(paths.at(-1)[2]).user_id,owner);
+ assert.equal((await handle(request({action:'admin_activity',user_id:other,category:'website',details:'Draft reviewed'}))).status,403);
+ assert.equal((await handle(request({action:'admin_activity',user_id:other,category:'website',details:'Draft reviewed',stage:'live'},'aal2'))).status,400);
+ assert.equal((await handle(request({action:'admin_activity',user_id:other,category:'website',details:'Draft reviewed',stage:'design'},'aal2'))).status,200);
+ assert.equal(paths.at(-1)[0],'/rest/v1/rpc/waas_record_activity');
+ assert.deepEqual(JSON.parse(paths.at(-1)[2]),{p_user:other,p_actor:owner,p_category:'website',p_details:'Draft reviewed',p_stage:'design'});
+
 });
