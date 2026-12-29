@@ -23,10 +23,13 @@ const publishable=Deno.env.get("SUPABASE_ANON_KEY")||key("SUPABASE_PUBLISHABLE_K
 const headers={"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","access-control-allow-origin":origin,"access-control-allow-methods":"POST, OPTIONS","access-control-allow-headers":"authorization, apikey, content-type","vary":"Origin"};
 const respond=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers});
 const err=(status:number,message:string)=>Object.assign(new Error(message),{status});
+// Rejects text that looks like a credential, token or signed link.
+const SECRET=/bearer\s|password|service.role|sk_(live|test)|https?:\/\/\S*[?@#]|eyJ[\w-]+\./i;
 const validId=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 const input=(v:unknown,max:number,min=0)=>{if(typeof v!=="string"||v.length>max||v.trim().length<min)throw err(400,"Invalid input");return v.trim()};
 async function db(path:string,method="GET",body?:unknown){
  const r=await fetch(ROOT+"/rest/v1/"+path,{method,headers:{apikey:secret,"content-type":"application/json",prefer:"return=representation"},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(10000)});
+ if(r.status===409)throw err(409,"This record changed. Reload and try again");
  if(!r.ok)throw err(502,"Database request failed");return await r.json();
 }
 async function engine(req:Request){
@@ -104,7 +107,7 @@ Deno.serve(async req=>{
   const allowed=(Deno.env.get("WAAS_ADMIN_IDS")||"").split(",").map(id=>id.trim());
   // Supabase Auth verified this exact bearer token above.
   const claims=JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
-  const admin=allowed.includes(u.id)&&claims.aal==="aal2";
+  const staff=allowed.includes(u.id),admin=staff&&claims.aal==="aal2";
   if(b.action==="milestones"){
    return respond(200,{items:await db("waas_delivery?"+own+"&summary=not.is.null&select=stage,summary,created_at&order=revision.desc&limit=50")});
   }
@@ -118,7 +121,9 @@ Deno.serve(async req=>{
    if(b.action==="desk")return respond(200,{rows,next,revision});
    if(b.revision!==revision)return respond(409,{error:"Reload this account"});
    const stage=b.stage;
-   if(next==="running"||!stages.concat("blocked","restart","monthly_report").includes(stage)||
+   // A dead engine must not lock an account. A late engine result then fails its revision check.
+   const stalled=next==="running"&&Date.now()-Date.parse(last.created_at)>15*60*1000;
+   if((next==="running"&&!(stalled&&stage==="restart"))||!stages.concat("blocked","restart","monthly_report").includes(stage)||
       ["preview","qa"].includes(stage)||(stage!==next&&stage!=="blocked"&&stage!=="restart"))
     throw err(400,"Engine evidence required or unexpected stage");
    if(stage==="approval"&&last.stage!=="engine_qa")throw err(400,"Fresh engine receipt required");
@@ -127,16 +132,51 @@ Deno.serve(async req=>{
    const note=input(b.note,1500,8),task=input(b.task,180,4),due=input(b.due,10,10);
    if(!/^\d{4}-\d\d-\d\d$/.test(due)||!Number.isFinite(Date.parse(due))||new Date(due).toISOString().slice(0,10)!==due)
     throw err(400,"Invalid due date");
-   if(/bearer\s|password|service.role|sk_(live|test)|https?:\/\/\S*[?@#]|eyJ[\w-]+\./i.test([note,task,b.summary].join(" ")))
+   if(SECRET.test([note,task,b.summary].join(" ")))
     throw err(400,"Remove credentials and private links");
    let digest=last?.digest??null;
    if(digest&&stage!=="restart"&&digest!==b.digest)throw err(400,"Artifact changed. Restart review");
    if(["approval","monthly_report","release_review"].includes(stage)&&b.confirm!==true)throw err(400,"Confirm exact approval evidence");
-   const next_stage=stage==="blocked"?"restart":stage==="monthly_report"?"care":
+   // Blocking keeps the place until an artifact is under review; after that it needs a fresh review.
+   const held=next==="monthly_report"?"care":stages.slice(0,7).concat("care").includes(next)?next:"restart";
+   const next_stage=stage==="blocked"?held:stage==="monthly_report"?"care":
     stage==="release_review"?"authorized":stage==="restart"?"scope":stages[stages.indexOf(stage)+1];
    const summary=(stage==="approval"||stage==="monthly_report")&&b.summary?input(b.summary,800,8):null;
    await db("waas_delivery","POST",{user_id:b.user_id,actor:u.id,revision,stage,next_stage,note,task,due,
     digest:stage==="restart"?null:digest,pqi:null,summary});
+   return respond(200,{ok:true});
+  }
+  if(["admin_board","admin_requests","admin_reply","admin_links"].includes(b.action)){
+   if(!admin)return respond(403,{error:"Administrator MFA required"});
+   if(b.action==="admin_board"){
+    const accounts=await db("waas_accounts?select=user_id,business_name,industry,language,website,intake_state,"+
+     "waas_projects(stage,preview_url,live_url),waas_delivery(stage,next_stage,task,due),waas_requests(id)"+
+     "&waas_requests.status=neq.done&waas_delivery.order=revision.desc&waas_delivery.limit=1&order=created_at.desc,user_id&limit=200");
+    return respond(200,{accounts});
+   }
+   if(!validId(b.user_id))throw err(400,"Invalid account");
+   const target="user_id=eq."+b.user_id;
+   if(b.action==="admin_requests")
+    return respond(200,{requests:await db("waas_requests?"+target+"&select=id,category,details,status,minutes,reply,created_at&order=created_at.desc&limit=50")});
+   const audit=()=>db("waas_audit","POST",{actor:u.id,action:b.action,subject:b.user_id});
+   const updated_at=new Date().toISOString();
+   let result;
+   if(b.action==="admin_reply"){
+    if(!validId(b.id)||!["new","in_progress","done"].includes(b.status)||!Number.isInteger(b.minutes)||b.minutes<0||b.minutes>6000)throw err(400,"Invalid reply");
+    const reply=input(b.reply,3000);
+    if(SECRET.test(reply))throw err(400,"Remove credentials and private links");
+    result=await db("waas_requests?id=eq."+b.id+"&"+target,"PATCH",{reply,status:b.status,minutes:b.minutes,updated_at});
+   }else{
+    const url=(v:unknown)=>{
+     const text=input(v,500);if(!text)return null;
+     let parsed;try{parsed=new URL(text)}catch{throw err(400,"Enter a full https:// link")}
+     if(parsed.protocol!=="https:"||SECRET.test(text))throw err(400,"Use a plain https:// link without tokens");
+     return parsed.href;
+    };
+    result=await db("waas_projects?"+target,"PATCH",{preview_url:url(b.preview_url),live_url:url(b.live_url),updated_at});
+   }
+   if(result.length!==1)throw err(409,"Record not found. Reload and try again");
+   await audit();
    return respond(200,{ok:true});
   }
   if(b.action==="admin_list"){
@@ -165,7 +205,7 @@ Deno.serve(async req=>{
      db("waas_projects?"+own+"&select=stage,preview_url,live_url,updated_at"),
      db("waas_requests?"+own+"&select=id,category,details,status,minutes,reply,created_at&order=created_at.desc&limit=50"),
      db("waas_project_activity?"+own+"&select=id,category,details,created_at&order=created_at.desc,id.desc&limit=50")]);
-   return respond(200,{account:accounts[0]||null,order:orders[0]||null,project:projects[0]||null,requests,activity,admin,billing_enabled:false});
+   return respond(200,{account:accounts[0]||null,order:orders[0]||null,project:projects[0]||null,requests,activity,staff,admin,billing_enabled:false});
   }
   if(b.action==="signup"){
    if(!["en","es"].includes(b.language))throw err(400,"Invalid plan or language");

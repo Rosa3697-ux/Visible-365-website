@@ -116,3 +116,61 @@ test('Python engine receipts, MFA review, copy results and care', {skip:!process
   assert.equal(rows[0].next_stage,'scope');
  }
 });
+
+test('project board, replies and links require staff MFA and stay on the chosen account',async t=>{
+ const calls=[];let found=true;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  const path=new URL(url);
+  if(path.pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'2026-01-01'});
+  calls.push({table:path.pathname.split('/').at(-1),q:path.searchParams,method:options.method,body:options.body&&JSON.parse(options.body)});
+  return Response.json(options.method==='PATCH'&&!found?[]:[{}]);
+ });
+ const send=async data=>(await handle(request({user_id:other,...data},'aal2'))).status;
+ const reply={action:'admin_reply',id:owner,reply:'Hours updated',status:'done',minutes:15};
+ const links={action:'admin_links',preview_url:'https://example.com/preview',live_url:''};
+ for(const body of [{action:'admin_board'},{action:'admin_requests',user_id:other},{...reply,user_id:other},{...links,user_id:other}])
+  assert.equal((await handle(request(body))).status,403);
+ const admins=env.WAAS_ADMIN_IDS;env.WAAS_ADMIN_IDS=other;
+ assert.equal(await send(reply),403);
+ env.WAAS_ADMIN_IDS='';assert.equal(await send(reply),403);
+ env.WAAS_ADMIN_IDS=admins;
+ assert.equal(calls.length,0);
+ assert.equal(await send({action:'admin_board'}),200);
+ assert.ok(!/stripe|order_id|note/.test(calls[0].q.get('select')));
+ assert.equal(await send(reply),200);
+ let patch=calls.findLast(c=>c.method==='PATCH');
+ assert.equal(patch.q.get('user_id'),'eq.'+other);assert.equal(patch.q.get('id'),'eq.'+owner);
+ assert.deepEqual(calls.at(-1).body,{actor:owner,action:'admin_reply',subject:other});
+ for(const bad of [{minutes:-1},{minutes:1.5},{status:'live'},{id:'x'},{reply:'password is x'}])assert.equal(await send({...reply,...bad}),400);
+ assert.equal(await send(links),200);
+ patch=calls.findLast(c=>c.method==='PATCH');
+ assert.equal(patch.body.live_url,null);assert.ok(!('stage' in patch.body));
+ for(const bad of ['http://example.com','javascript:alert(1)','https://example.com/?token=1','nope'])assert.equal(await send({...links,live_url:bad}),400);
+ found=false;const before=calls.length;
+ assert.equal(await send(links),409);
+ assert.equal(calls.slice(before).some(c=>c.table==='waas_audit'),false);
+});
+
+test('blocking keeps early progress, and only a stalled run can be restarted',async t=>{
+ let last,saved,status=200;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  if(new URL(url).pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'2026-01-01'});
+  if(options.body){saved=JSON.parse(options.body);return Response.json([saved],{status})}
+  return Response.json([last]);
+ });
+ const send=async (stage,row)=>{
+  last={revision:4,digest:null,created_at:new Date().toISOString(),...row};
+  return (await handle(request({action:'record',user_id:other,revision:5,stage,note:'Fixture evidence',task:'Check page',due:'2027-03-01',digest:last.digest},'aal2'))).status;
+ };
+ const digest='a'.repeat(64);
+ for(const [next,kept] of [['strategy','strategy'],['preview','preview'],['care','care'],['monthly_report','care'],['approval','restart'],['release_review','restart'],['authorized','restart']]){
+  assert.equal(await send('blocked',{next_stage:next,digest}),200);
+  assert.equal(saved.next_stage,kept,next);
+ }
+ const old=new Date(Date.now()-16*60000).toISOString();
+ assert.equal(await send('restart',{stage:'running',next_stage:'running',digest}),400);
+ assert.equal(await send('blocked',{stage:'running',next_stage:'running',digest,created_at:old}),400);
+ assert.equal(await send('restart',{stage:'running',next_stage:'running',digest,created_at:old}),200);
+ assert.equal(saved.next_stage,'scope');assert.equal(saved.digest,null);
+ status=409;assert.equal(await send('scope',{next_stage:'scope'}),409);
+});
