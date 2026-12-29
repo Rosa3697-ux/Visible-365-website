@@ -9,14 +9,19 @@ async function deskLoad(root, user_id) {
  strategy:'Prioritize by impact, effort and scope',
  content_design:'Reference approved copy, layout and rights',
  work:'List completed work and acceptance checks',
- preview:'Record private preview reference and artifact hash',
+ preview:'Submit signed engine QA for this private preview',
  qa:'Reference browser, accessibility, content and PQI evidence',
  approval:'Reference dated client decision for the displayed hash',
- release_review:'Release locked in sandbox. Record remaining checks'
+ release_review:'Authorize one private sandbox copy. No publishing.',
+ authorized:'Run the release command on the sandbox engine.',
+ running:'Verification in progress. Refresh the account to check.',
+ care:'Submit the signed monthly care receipt.',
+ monthly_report:'Review the report above before sharing a summary.',
+ restart:'Restart the review before continuing.'
  };
- root.innerHTML='<h2>'+esc(next.replaceAll('_',' '))+'</h2><p>'+esc(guidance[next])+'</p>'+
+ root.innerHTML='<p>Engine revision '+revision+'</p><h2>'+esc(next.replaceAll('_',' '))+'</h2><p>'+esc(guidance[next])+'</p>'+
  (last?'<p><strong>'+esc(last.due<new Date().toISOString().slice(0,10)?'Overdue':'Due')+' '+esc(last.due)+'</strong> · '+esc(last.task)+'</p>':'')+
- '<label>Decision<select id="decision"><option>'+esc(next)+'</option><option>blocked</option><option>verification</option><option>monthly_report</option><option>restart</option></select></label>'+
+ '<label>Decision<select id="decision"><option>'+esc(next)+'</option><option>blocked</option><option>restart</option></select></label>'+
  '<label>Evidence reference or blocker<textarea id="note" maxlength="1500"></textarea></label>'+
  '<label>Next task and owner<input id="task"></label><label>Due<input type="date" id="due"></label>'+
  (next==='preview'||last?.digest?'<label>Artifact SHA-256<input id="digest" value="'+esc(last?.digest||'')+'"></label>':'')+
@@ -25,7 +30,10 @@ async function deskLoad(root, user_id) {
  '<button id="save-record">Record decision</button><p role="status"></p>'+
  rows.map(r=>'<article><h3>'+esc(r.stage)+' · '+esc(r.created_at.slice(0,10))+'</h3><p>'+esc(r.note)+'</p><small>'+esc(r.digest||'')+(r.pqi?' · PQI '+esc(String(r.pqi)):'')+'</small></article>').join('');
  const get=id=>root.querySelector('#'+id);
- get('decision').onchange=()=>{get('sharing').hidden=!['approval','monthly_report'].includes(get('decision').value);get('confirm').checked=false};
+ if(['preview','authorized','care','running'].includes(next))get('decision').options[0].disabled=true;
+ if(next==='running')get('save-record').disabled=true;
+ if(last?.digest)get('digest').readOnly=true;
+ get('decision').onchange=()=>{get('sharing').hidden=!['approval','monthly_report','release_review'].includes(get('decision').value);get("summary").parentElement.hidden=get("decision").value==="release_review";get('confirm').checked=false};
  get('decision').onchange();
  get('save-record').onclick=async e=>{
   const button=e.currentTarget;

@@ -29,8 +29,63 @@ async function db(path:string,method="GET",body?:unknown){
  const r=await fetch(ROOT+"/rest/v1/"+path,{method,headers:{apikey:secret,"content-type":"application/json",prefer:"return=representation"},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw err(502,"Database request failed");return await r.json();
 }
+async function engine(req:Request){
+ if(req.method!=="POST"||req.headers.has("origin")||!secret||ROOT!=="https://ydbvqhanloeovkowwmxp.supabase.co")
+  return respond(403,{error:"Sandbox only"});
+ const raw=await req.text();
+ if(raw.length>2048)return respond(413,{error:"Too large"});
+ const b=JSON.parse(raw),sig=req.headers.get("x-delivery-signature")||"";
+ const config=validId(b.account)&&JSON.parse(Deno.env.get("DELIVERY_ACCOUNTS")||"{}")[b.account];
+ if(!config||typeof config.key!=="string"||config.key.length<32||!validId(config.actor)||
+    !["visibility","website"].includes(config.scope)||b.scope!==config.scope||!/^[a-f0-9]{64}$/.test(sig))
+  return respond(403,{error:"Invalid integration"});
+ const encode=new TextEncoder();
+ const key=await crypto.subtle.importKey("raw",encode.encode(config.key),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+ const bytes=Uint8Array.from(sig.match(/../g)!,v=>parseInt(v,16));
+ if(!await crypto.subtle.verify("HMAC",key,bytes,encode.encode(raw))||
+    !Number.isSafeInteger(b.timestamp)||Math.abs(Date.now()/1000-b.timestamp)>180)
+  return respond(403,{error:"Invalid signature or time"});
+ if(!Number.isSafeInteger(b.revision)||b.revision<1)return respond(400,{error:"Invalid revision"});
+ const path="waas_delivery?user_id=eq."+b.account;
+ const [last]=await db(path+"&order=revision.desc&limit=1");
+ const conflict=()=>respond(409,{error:"Reload account and check approval"});
+ if(!last)return conflict();
+ const {timestamp,...payload}=b;
+ const event=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encode.encode(JSON.stringify(payload)))),x=>x.toString(16).padStart(2,"0")).join("");
+ if(b.revision<=last.revision){
+  const [prior]=await db(path+"&revision=eq."+b.revision);
+  if(prior?.event_id!==event)return conflict();
+  if(b.action==="claim"&&last.revision!==b.revision){
+   const [outcome]=await db(path+"&revision=eq."+(b.revision+1));
+   return respond(200,{state:outcome.stage,digest:outcome.digest});
+  }
+  return respond(200,{state:prior.stage,digest:prior.digest});
+ }
+ if(last.revision+1!==b.revision)return conflict();
+ let stage="",next="",note="",digest=last.digest,pqi=null;
+ const hash=(v:unknown)=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+ if(b.action==="qa"&&last.next_stage==="preview"&&hash(b.digest)&&Number.isFinite(b.pqi)&&b.pqi>=90&&b.pqi<=100){
+  stage="engine_qa";next="approval";digest=b.digest;pqi=b.pqi;note="Private "+b.scope+" preview checked by engine";
+ }else if(b.action==="claim"&&last.stage==="release_review"&&last.next_stage==="authorized"&&hash(b.digest)&&last.digest===b.digest){
+  stage="running";next="running";note="Private sandbox copy in progress";
+ }else if(b.action==="result"&&last.stage==="running"&&last.digest===b.digest&&typeof b.passed==="boolean"){
+  stage=b.passed?"verified":"failed";next=b.passed?"care":"restart";
+  note=b.passed?"Sandbox copy matched approved bytes and structure":"Sandbox failed. Restart review";
+ }else if(b.action==="monthly"&&last.next_stage==="care"&&hash(b.report_hash)&&
+   typeof b.month==="string"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month)&&
+   [b.pages,b.issues,b.minutes].every(x=>Number.isSafeInteger(x)&&x>=0)&&b.pages>0&&
+   Array.isArray(b.observed)&&b.observed.length<=3&&b.observed.every((x:string)=>["SEO","AEO","GEO"].includes(x))){
+  stage="care_evidence";next="monthly_report";
+  note=b.month+" | Pages "+b.pages+" | Open issues "+b.issues+" | Minutes "+b.minutes+
+    " | Observations supplied "+(b.observed.join(", ")||"none")+" | Report SHA-256 "+b.report_hash;
+ }else return conflict();
+ await db("waas_delivery","POST",{user_id:b.account,actor:config.actor,event_id:event,revision:b.revision,
+   stage,next_stage:next,note,digest,pqi,task:"Next step • "+next,due:last.due});
+ return respond(200,{state:stage,digest});
+}
 Deno.serve(async req=>{
  try{
+  if(req.headers.has("x-delivery-signature"))return await engine(req);
   if(req.method==="GET")return respond(200,{service:"Visible365 sandbox",mode:"authentication-and-intake"});
   if(req.headers.get("origin")!==origin)return respond(403,{error:"Sandbox preview origin required"});
   if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
@@ -63,25 +118,25 @@ Deno.serve(async req=>{
    if(b.action==="desk")return respond(200,{rows,next,revision});
    if(b.revision!==revision)return respond(409,{error:"Reload this account"});
    const stage=b.stage;
-   if(stage!==next&&stage!=="blocked"&&stage!=="restart"&&stage!=="monthly_report"&&stage!=="verification")throw err(400,"Unexpected stage");
+   if(next==="running"||!stages.concat("blocked","restart","monthly_report").includes(stage)||
+      ["preview","qa"].includes(stage)||(stage!==next&&stage!=="blocked"&&stage!=="restart"))
+    throw err(400,"Engine evidence required or unexpected stage");
+   if(stage==="approval"&&last.stage!=="engine_qa")throw err(400,"Fresh engine receipt required");
+   if(stage==="release_review"&&last.stage!=="approval")throw err(400,"Fresh approval required");
+   if(stage==="monthly_report"&&last.stage!=="care_evidence")throw err(400,"Fresh care evidence required");
    const note=input(b.note,1500,8),task=input(b.task,180,4),due=input(b.due,10,10);
    if(!/^\d{4}-\d\d-\d\d$/.test(due)||!Number.isFinite(Date.parse(due))||new Date(due).toISOString().slice(0,10)!==due)
     throw err(400,"Invalid due date");
    if(/bearer\s|password|service.role|sk_(live|test)|https?:\/\/\S*[?@#]|eyJ[\w-]+\./i.test([note,task,b.summary].join(" ")))
     throw err(400,"Remove credentials and private links");
    let digest=last?.digest??null;
-   if(stage==="preview"){
-    digest=input(b.digest,64,64);
-    if(!/^[a-f0-9]{64}$/.test(digest))throw err(400,"SHA-256 required");
-   }
    if(digest&&stage!=="restart"&&digest!==b.digest)throw err(400,"Artifact changed. Restart review");
-   if(stage==="qa"&&(!Number.isFinite(b.pqi)||b.pqi<90||b.pqi>100))throw err(400,"Complete passing PQI required");
-   if((stage==="approval"||stage==="monthly_report")&&b.confirm!==true)throw err(400,"Confirm exact approval evidence");
-   // Sandbox records review only. No deploy or live transition.
-   const next_stage=["blocked","monthly_report","verification"].includes(stage)?next:stage==="restart"?"scope":stages[stages.indexOf(stage)+1]??"release_review";
+   if(["approval","monthly_report","release_review"].includes(stage)&&b.confirm!==true)throw err(400,"Confirm exact approval evidence");
+   const next_stage=stage==="blocked"?"restart":stage==="monthly_report"?"care":
+    stage==="release_review"?"authorized":stage==="restart"?"scope":stages[stages.indexOf(stage)+1];
    const summary=(stage==="approval"||stage==="monthly_report")&&b.summary?input(b.summary,800,8):null;
    await db("waas_delivery","POST",{user_id:b.user_id,actor:u.id,revision,stage,next_stage,note,task,due,
-    digest:stage==="restart"?null:digest,pqi:stage==="qa"?b.pqi:null,summary});
+    digest:stage==="restart"?null:digest,pqi:null,summary});
    return respond(200,{ok:true});
   }
   if(b.action==="admin_list"){
