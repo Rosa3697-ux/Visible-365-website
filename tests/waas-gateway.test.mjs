@@ -36,3 +36,29 @@ test('gateway scopes customer records to the verified identity and restricts the
  assert.deepEqual(JSON.parse(paths.at(-1)[2]),{p_user:other,p_actor:owner,p_category:'website',p_details:'Draft reviewed',p_stage:'design'});
 
 });
+
+test('delivery isolates summaries, enforces staff MFA, revision and artifact',async t=>{
+ let row,query;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  const path=new URL(url);
+  if(path.pathname==='/auth/v1/user')return Response.json({id:owner,email_confirmed_at:'2026-01-01'});
+  query=path.search;
+  if(options.body)row=JSON.parse(options.body);
+  return Response.json(row?[row]:[]);
+ });
+ const record={action:'record',user_id:other,stage:'scope',revision:1,note:'Fixture evidence',task:'Check page',due:'2027-03-01'};
+ const send=async data=>(await handle(request({...record,...data},'aal2'))).status;
+ assert.equal((await handle(request(record))).status,403);
+ assert.equal(await send({stage:'approval'}),400);
+ assert.equal(await send({note:'password here'}),400);
+ assert.equal(await send({}),200);
+ assert.equal(row.actor,owner);
+ assert.equal(await send({}),409);
+ row={revision:7,next_stage:'qa',digest:'a'.repeat(64)};
+ assert.equal(await send({revision:8,stage:'qa',pqi:100,digest:'b'.repeat(64)}),400);
+ assert.equal(await send({revision:8,stage:'qa',pqi:89,digest:row.digest}),400);
+ assert.equal(await send({revision:8,stage:'qa',pqi:96,digest:row.digest}),200);
+ assert.equal(await send({revision:9,stage:'approval',digest:row.digest}),400);
+ await handle(request({action:'milestones',user_id:other}));
+ assert.ok(query.includes(owner)&&!query.includes(other)&&query.includes('summary=not.is.null')&&!query.includes('note'));
+});

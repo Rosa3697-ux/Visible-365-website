@@ -50,6 +50,40 @@ Deno.serve(async req=>{
   // Supabase Auth verified this exact bearer token above.
   const claims=JSON.parse(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")));
   const admin=allowed.includes(u.id)&&claims.aal==="aal2";
+  if(b.action==="milestones"){
+   return respond(200,{items:await db("waas_delivery?"+own+"&summary=not.is.null&select=stage,summary,created_at&order=revision.desc&limit=50")});
+  }
+  if(b.action==="desk"||b.action==="record"){
+   if(!admin)return respond(403,{error:"Administrator MFA required"});
+   if(!validId(b.user_id))throw err(400,"Invalid account");
+   const stages=["scope","baseline","audit","strategy","content_design","work","preview","qa","approval","release_review"];
+   const rows=await db("waas_delivery?user_id=eq."+b.user_id+"&order=revision.desc&limit=100");
+   const last=rows[0],revision=(last?.revision??0)+1;
+   const next=last?.next_stage??"scope";
+   if(b.action==="desk")return respond(200,{rows,next,revision});
+   if(b.revision!==revision)return respond(409,{error:"Reload this account"});
+   const stage=b.stage;
+   if(stage!==next&&stage!=="blocked"&&stage!=="restart"&&stage!=="monthly_report"&&stage!=="verification")throw err(400,"Unexpected stage");
+   const note=input(b.note,1500,8),task=input(b.task,180,4),due=input(b.due,10,10);
+   if(!/^\d{4}-\d\d-\d\d$/.test(due)||!Number.isFinite(Date.parse(due))||new Date(due).toISOString().slice(0,10)!==due)
+    throw err(400,"Invalid due date");
+   if(/bearer\s|password|service.role|sk_(live|test)|https?:\/\/\S*[?@#]|eyJ[\w-]+\./i.test([note,task,b.summary].join(" ")))
+    throw err(400,"Remove credentials and private links");
+   let digest=last?.digest??null;
+   if(stage==="preview"){
+    digest=input(b.digest,64,64);
+    if(!/^[a-f0-9]{64}$/.test(digest))throw err(400,"SHA-256 required");
+   }
+   if(digest&&stage!=="restart"&&digest!==b.digest)throw err(400,"Artifact changed. Restart review");
+   if(stage==="qa"&&(!Number.isFinite(b.pqi)||b.pqi<90||b.pqi>100))throw err(400,"Complete passing PQI required");
+   if((stage==="approval"||stage==="monthly_report")&&b.confirm!==true)throw err(400,"Confirm exact approval evidence");
+   // Sandbox records review only. No deploy or live transition.
+   const next_stage=["blocked","monthly_report","verification"].includes(stage)?next:stage==="restart"?"scope":stages[stages.indexOf(stage)+1]??"release_review";
+   const summary=(stage==="approval"||stage==="monthly_report")&&b.summary?input(b.summary,800,8):null;
+   await db("waas_delivery","POST",{user_id:b.user_id,actor:u.id,revision,stage,next_stage,note,task,due,
+    digest:stage==="restart"?null:digest,pqi:stage==="qa"?b.pqi:null,summary});
+   return respond(200,{ok:true});
+  }
   if(b.action==="admin_list"){
    if(!admin)return respond(403,{error:"Administrator MFA required"});
    const accounts=await db("waas_accounts?select=user_id,business_name,intake_state,language&order=created_at.desc,user_id&limit=100");
